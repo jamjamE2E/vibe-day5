@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>내 담당 규정</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Malgun Gothic", system-ui, sans-serif; background: #f4f5f7; color: #222; }
+  .wrap { max-width: 760px; margin: 40px auto; padding: 0 16px; }
+  h1 { font-size: 22px; margin: 0 0 20px; }
+  .card { background: #fff; border-radius: 12px; padding: 20px; box-shadow: 0 1px 4px rgba(0,0,0,.08); margin-bottom: 16px; }
+  label { display: block; font-size: 13px; color: #555; margin: 10px 0 4px; }
+  input, textarea { width: 100%; padding: 9px 10px; border: 1px solid #ccc; border-radius: 8px; font: inherit; }
+  textarea { min-height: 80px; resize: vertical; }
+  button { padding: 9px 16px; border: 0; border-radius: 8px; background: #2563eb; color: #fff; font: inherit; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.ghost { background: #e5e7eb; color: #222; }
+  .bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  .badge { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 99px; background: #dbeafe; color: #1e40af; margin-right: 6px; }
+  .row-head { display: flex; justify-content: space-between; align-items: center; }
+  .msg { font-size: 13px; margin-top: 8px; min-height: 18px; }
+  .ok { color: #15803d; } .err { color: #b91c1c; }
+  .hint { font-size: 13px; color: #666; margin-top: 12px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>📋 내 담당 규정</h1>
+
+  <!-- 로그인 화면 -->
+  <form id="login" class="card">
+    <label for="email">이메일</label>
+    <input id="email" type="email" value="user1@example.com" required>
+    <label for="pw">비밀번호</label>
+    <input id="pw" type="password" value="Test1234!" required>
+    <div style="margin-top:14px"><button type="submit">로그인</button></div>
+    <div id="loginMsg" class="msg err"></div>
+    <div class="hint">테스트 계정: user1 (보안규정), user2 (인사규정), user3 (행정규정) @example.com / Test1234!</div>
+  </form>
+
+  <!-- 로그인 후 화면 -->
+  <div id="main" hidden>
+    <div class="bar">
+      <div><span id="who"></span> 님이 담당하는 규정 <b id="count">0</b>개</div>
+      <button id="logout" class="ghost">로그아웃</button>
+    </div>
+    <div id="list"></div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+  const SUPABASE_URL = "https://ecgrlvrmmqnwmwnvfjdh.supabase.co";
+  const SUPABASE_KEY = "sb_publishable_h98IvKto4HXA8grKM8_T3g_AByMj1pp"; // 공개용 키 (RLS로 보호됨)
+  const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+  const $ = (id) => document.getElementById(id);
+
+  // 로그인
+  $("login").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("loginMsg").textContent = "";
+    const { error } = await db.auth.signInWithPassword({
+      email: $("email").value.trim(),
+      password: $("pw").value,
+    });
+    if (error) $("loginMsg").textContent = "로그인 실패: " + error.message;
+  });
+
+  // 로그아웃
+  $("logout").addEventListener("click", () => db.auth.signOut());
+
+  // 로그인 상태가 바뀔 때마다 화면 전환
+  db.auth.onAuthStateChange((_event, session) => {
+    const loggedIn = !!session;
+    $("login").hidden = loggedIn;
+    $("main").hidden = !loggedIn;
+    if (loggedIn) {
+      $("who").textContent = session.user.email;
+      loadRules();
+    } else {
+      $("list").innerHTML = "";
+    }
+  });
+
+  // 내 규정 불러오기 (RLS가 자기 것만 돌려줌)
+  async function loadRules() {
+    const { data, error } = await db
+      .from("data")
+      .select("id, title, content, category(title)")
+      .order("id");
+    const list = $("list");
+    list.innerHTML = "";
+    if (error) {
+      list.innerHTML = '<div class="card err"></div>';
+      list.firstChild.textContent = "불러오기 실패: " + error.message;
+      return;
+    }
+    $("count").textContent = data.length;
+    data.forEach((row) => list.appendChild(renderCard(row)));
+  }
+
+  // 규정 카드 하나 (사용자 입력은 textContent/value로만 넣음)
+  function renderCard(row) {
+    const card = document.createElement("div");
+    card.className = "card";
+    card.innerHTML = `
+      <div class="row-head">
+        <div><span class="badge"></span><small style="color:#888">#${row.id}</small></div>
+      </div>
+      <label>제목</label><input class="t">
+      <label>내용</label><textarea class="c"></textarea>
+      <div style="margin-top:10px"><button class="save">저장</button></div>
+      <div class="msg"></div>`;
+    card.querySelector(".badge").textContent = row.category?.title ?? "";
+    card.querySelector(".t").value = row.title;
+    card.querySelector(".c").value = row.content ?? "";
+
+    const btn = card.querySelector(".save");
+    const msg = card.querySelector(".msg");
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      msg.className = "msg";
+      msg.textContent = "저장 중…";
+      const { data, error } = await db
+        .from("data")
+        .update({
+          title: card.querySelector(".t").value.trim(),
+          content: card.querySelector(".c").value,
+        })
+        .eq("id", row.id)
+        .select();
+      btn.disabled = false;
+      if (error) {
+        msg.className = "msg err";
+        msg.textContent = "저장 실패: " + error.message;
+      } else if (!data.length) {
+        msg.className = "msg err";
+        msg.textContent = "저장 권한이 없습니다.";
+      } else {
+        msg.className = "msg ok";
+        msg.textContent = "저장했습니다.";
+      }
+    });
+    return card;
+  }
+</script>
+</body>
+</html>
